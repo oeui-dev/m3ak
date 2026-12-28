@@ -6,9 +6,15 @@ on:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
+# a second push cancels the first: minutes are the scarce thing here
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: android
@@ -20,9 +26,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # caches the Gradle user home: dependencies and the wrapper are downloaded once, not every run
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
+          cache-read-only: false
+
+      # the SDK packages the runner does not ship with, keyed on the versions we use
+      - name: Cache Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-34
+            /usr/local/lib/android/sdk/build-tools/34.0.0
+            /usr/local/lib/android/sdk/system-images/android-34
+            /usr/local/lib/android/sdk/emulator
+          key: sdk-34-${{ runner.os }}-v1
+
+      # the AVD itself, so the emulator does not rebuild its image from scratch each run
+      - name: Cache AVD
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd
+            ~/.android/adb*
+          key: avd-34-${{ runner.os }}-v1
 
       - name: Fail if the key is not configured
         run: |
@@ -37,16 +65,20 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Build and test on one emulator
+      - name: Build only what the test needs
+        run: gradle --no-daemon --build-cache assembleDebug assembleDebugAndroidTest -x lint -x test
+
+      - name: Test on one emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
+          avd-name: m3ak34
           disable-animations: true
+          emulator-boot-timeout: 600
           working-directory: android
           script: |
-            gradle --no-daemon assembleDebug assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -e class ma.m3ak.app.ChatTest -e m3akKey "${{ secrets.M3AK_KEY }}" ma.m3ak.app.test/androidx.test.runner.AndroidJUnitRunner
@@ -56,3 +88,4 @@ jobs:
         with:
           name: m3ak-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
