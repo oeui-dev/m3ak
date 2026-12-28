@@ -81,7 +81,13 @@ jobs:
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class ma.m3ak.app.ChatTest -e m3akKey "${{ secrets.M3AK_KEY }}" ma.m3ak.app.test/androidx.test.runner.AndroidJUnitRunner
+            OUT=$(adb shell am instrument -w -e class ma.m3ak.app.ChatTest -e m3akKey "${{ secrets.M3AK_KEY }}" ma.m3ak.app.test/androidx.test.runner.AndroidJUnitRunner)
+            echo "$OUT"
+            # a green step is not a passing test: am instrument can exit 0 with failures in the output
+            if echo "$OUT" | grep -qE "FAILURES|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -1"; then
+              echo "the emulator test failed"; exit 1
+            fi
+            echo "$OUT" | grep -q "OK (" || { echo "the test did not report a pass"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()
